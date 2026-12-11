@@ -3638,6 +3638,94 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-afok]');if
  const st=document.createElement('style');st.textContent='.wm{display:inline-block;width:58px;height:17px;background:url('+WM+') left center/contain no-repeat;vertical-align:-3px;margin:0 2px}';document.head.appendChild(st);
  if(GP.applist)GP.applist.desc=GP.applist.desc.replace('「放心買」標章','<i class="wm" title="放心買"></i> 標章');})();
 
+/* ===== adm21：App 真實資料 → 閉環測試會查的後台頁（鏡像＋雙向連動） ===== */
+const RX='📱 ';
+function rUp(key,row,derived){const c=GP[key];if(!c)return;row._r=true;const i=c.rows.findIndex(r=>r.id===row.id&&r._r);
+  if(i<0){row._d=derived;row.tab=derived;c.rows.unshift(row);if(derived!=='__done')c.base[derived]=(c.base[derived]||0)+1;return;}
+  const o=c.rows[i];let tab=o.tab;
+  if(o._d!==derived){if(tab!=='__done')c.base[tab]=Math.max(0,(c.base[tab]||0)-1);tab=derived;if(tab!=='__done')c.base[tab]=(c.base[tab]||0)+1;}
+  Object.assign(o,row,{tab,_d:derived});}
+function rDrop(key,keep){const c=GP[key];if(!c)return;c.rows=c.rows.filter(r=>{if(!r._r||keep.has(r.id))return true;if(r.tab!=='__done')c.base[r.tab]=Math.max(0,(c.base[r.tab]||0)-1);return false;});}
+function aUp(arr,k,v,obj){obj._r=true;const i=arr.findIndex(x=>x[k]===v&&x._r);if(i>=0)Object.assign(arr[i],obj);else arr.unshift(Object.assign({[k]:v},obj));}
+function aDrop(arr,k,keep){for(let i=arr.length-1;i>=0;i--)if(arr[i]._r&&!keep.has(arr[i][k]))arr.splice(i,1);}
+const rLoc=id=>'A-03-'+String((parseInt(String(id).replace(/\D/g,'').slice(-2))||21)%40+10);
+const rShort=(s,n=22)=>String(s||'').length>n?String(s).slice(0,n)+'…':String(s||'');
+const txInv=id=>{const r=GP.tax&&GP.tax.rows.find(x=>x.id===id&&x._r);return r?r.inv:'—';};
+const txN=id=>{const r=GP.tax&&GP.tax.rows.find(x=>x.id===id&&x._r);return r?r._n:0;};
+let R_BUSY=false;const R_AUD=new Set();
+function realSync(){if(R_BUSY)return;let d;try{d=DB();}catch(e){return;}if(!d||!d.listings)return;R_BUSY=true;
+ try{
+  const L=d.listings.filter(l=>l.src==='app'),O=(d.orders||[]).filter(o=>o.src==='app'),OF=d.offers||[];
+  const K={prod:new Set(),cq:new Set(),wh:new Set(),trade:new Set(),recon:new Set(),tax:new Set(),st:new Set(),mem:new Set()};
+  const ordOf=lid=>O.filter(o=>o.it&&o.it.lid===lid&&o.st!=='cancel').sort((a,b)=>b.ts-a.ts)[0];
+  const authFee=o=>o.mode==='authed'||o.mode==='assure'?399:0;
+  L.forEach(l=>{const o=ordOf(l.id),lock=o&&o.st==='unpaid',sold=l.st==='已售出'||(o&&o.st!=='unpaid');
+    const ph=`照片 ${l.shots||0}${l.extra?'＋'+l.extra:''} 張`;
+    const erp={草稿:'草稿','AI 審核中':'AI 審核中',照片退件:'照片退件',待送鑑:'待鑑定',鑑定中:'待鑑定',鑑定未通過:'鑑定不通過',已下架:'已下架'}[l.st]||(lock?'鎖單中':sold?'已售出':l.mode==='auth'?'已鑑定':'不需鑑定');
+    aUp(PRODUCTS,'sku',l.id,{k:ktype(l.k),c:'#26272B',name:RX+l.b+' '+rShort(l.t,26)+(l.st==='草稿'?'（前台不公開）':''),brand:l.b,cat:l.cat||'包包',price:l.price,floor:Math.round(l.price*0.7),stock:sold?0:1,on:l.st==='上架中'&&!lock&&!sold,src:'App 賣家上架・'+ph+(l.fee!=null?'・運費 '+l.fee:''),erp});K.prod.add(l.id);
+    if(l.st!=='草稿'){aUp(CONTENTQ,'sku',l.id,{name:RX+l.b+' '+rShort(l.t)+'<span class="sub2 mono">'+l.id+'</span>',why:l.st==='照片退件'?'照片退件：第 '+(l.bad||[]).join('、')+' 張':'AI 照片審核：無聯絡方式、QR code、他站浮水印（'+ph+'）',st:l.st==='照片退件'?'退件':l.st==='AI 審核中'?'審核中':'通過'});K.cq.add(l.id);}
+    if(l.mode==='auth'&&l.trk){const recv=l.tm&&l.tm.recv,out=o&&['shipping','done'].includes(o.st);
+      const tab=l.st==='鑑定未通過'?'待出庫':out?'__done':recv?'在庫':'待入庫';
+      rUp('wh',{id:'IN-'+l.id,lg:l.trk,k:ktype(l.k),c:'#26272B',item:RX+l.b+' '+rShort(l.t),sku:l.id,loc:recv?rLoc(l.id):'—',t:recv?'在庫・'+fmt2(recv):'賣家 '+fmt2(l.tm&&l.tm.ship||l.ts)+' 寄出',_lid:l.id,_oid:o&&o.id},tab);K.wh.add('IN-'+l.id);}});
+  O.forEach(o=>{const it=o.it||{},fee=Math.round(o.price*0.1),af=authFee(o),net=o.price-fee-af;
+    const tab={unpaid:'待付款',toship:'待發貨',inspect:'鑑定中',shipping:'轉寄買家',done:'已完成／已取消',cancel:'已完成／已取消',authfail:'已完成／已取消'}[o.st]||'待付款';
+    const sla={unpaid:'待付款・剩 '+Math.max(0,Math.floor((o.ts+864e5-Date.now())/36e5))+' 小時（逾時自動取消）',toship:o.mode==='authed'?'平台 24 小時內出貨':'賣家 48 小時內寄出',inspect:'鑑定中心鑑定中',shipping:(o.mode==='authed'?'平台已出貨・':'賣家已寄出・')+(o.trk||''),done:o.payout&&o.payout.st==='已撥款'?'已完成・已撥款':'買家確認收貨・已完成',cancel:o.cwhy||'已取消',authfail:'鑑定不通過・已退款'}[o.st]||'';
+    rUp('trade',{id:o.id,k:ktype(it.k),c:it.c||'#26272B',item:RX+it.b+' '+rShort(it.t)+(o.offer?`<span class="tg" style="background:var(--amber-soft);color:var(--amber);margin-left:4px">議價 ${money(o.price)}</span>`:''),buyer:o.buyer,seller:o.seller,amt:o.total,hv:o.total>=100000,rev:0,sla,late:false},tab);K.trade.add(o.id);
+    const paid=!['unpaid','cancel'].includes(o.st);
+    if(paid){rUp('recon',{id:'RC-'+o.id,d:fmt2(o.tm&&o.tm.pay||o.ts).slice(0,5),gw:'綠界 '+(o.txn||''),ord:o.id,ch:String(o.pay||'信用卡').replace(/（.*）/,''),due:o.total,got:o.total,why:'—'},'已自動平帳');K.recon.add('RC-'+o.id);
+      const done=o.st==='done',paidOut=o.payout&&o.payout.st==='已撥款',pay=paidOut?'已撥款':done?'可撥款':o.st==='authfail'?'已退款':'待對帳';
+      const ex=SETTLES.find(s=>s.no==='ST-'+o.id&&s._r);
+      aUp(SETTLES,'no','ST-'+o.id,{ord:o.id,seller:o.seller,acct:'台新 ***-****-1234',paid:o.price,fee,auth:af,net,recon:'已平帳',pay:ex&&ex._d===pay?ex.pay:pay,_d:pay,batch:paidOut?'PB-'+new Date(o.payout.ts).toISOString().slice(0,10).replace(/-/g,'')+'-01':ex?ex.batch:'',_oid:o.id});K.st.add('ST-'+o.id);
+      if(ex&&ex.pay==='撥款處理中'&&done&&!paidOut&&!ex._fired){ex._fired=true;setTimeout(()=>appDo('o',o.id,'撥款'),0);}
+      if(done){rUp('tax',{id:'TX1-'+o.id,ord:o.id,inv:txInv('TX1-'+o.id),_n:txN('TX1-'+o.id),type:'成交服務費',buyer:o.seller+'（統編 8312****）',amt:fee},'待開立');K.tax.add('TX1-'+o.id);
+        if(af){rUp('tax',{id:'TX2-'+o.id,ord:o.id,inv:txInv('TX2-'+o.id),_n:txN('TX2-'+o.id),type:'鑑定費',buyer:o.seller+'（統編 8312****）',amt:af},'待開立');K.tax.add('TX2-'+o.id);}}}});
+  GP.tax&&GP.tax.rows.forEach(r=>{if(r._r&&r.tab==='已開立'&&!r._n){r._n=1;const o=O.find(x=>x.id===r.ord);setTimeout(()=>{try{pushN(o?o.seller:'kk 的賣場','訂單','🧾 電子發票已開立',`${r.ord}・${r.type} ${money(r.amt)}`,'order:'+r.ord,'平台');}catch(e){}},0);}
+    if(r._r&&r.tab==='已開立'&&r.inv==='—')r.inv='AB-'+String(41230000+(parseInt(r.id.replace(/\D/g,'').slice(-4))||0)+(r.id.startsWith('TX2')?8:0));});
+  ['wh','trade','recon','tax'].forEach(k=>rDrop(k,K[k]));aDrop(PRODUCTS,'sku',K.prod);aDrop(CONTENTQ,'sku',K.cq);aDrop(SETTLES,'no',K.st);
+  /* 會員：App 賣家（實名認證）＋App 買家 */
+  const ky=busGet(B2.kyc),sr=ky&&GP.seller.rows.find(r=>r.id===ky.id);
+  if(ky){const ok=sr&&sr.tab==='已通過',so=O.filter(o=>o.seller===o.seller&&o.st==='done');
+    aUp(MEMBERS,'id','S-APP',{name:RX+(ky.shop||'kk 的賣場'),phone:maskP(ky.phone),lv:'一般',role:'賣家',st:ok?'正常':'待認證',reg:fmt2(ky.ts).slice(0,5),orders:so.length,amt:so.reduce((a,o)=>a+o.price,0),pass:L.some(l=>l.cert)?'100%':'—',ret:'0%'});K.mem.add('S-APP');}
+  (d.trail||[]).filter(t=>t.act==='註冊').forEach(t=>{const sel=String(t.who).startsWith('賣家'),nm=String(t.who).replace(/^(買家|賣家) /,'');
+    aUp(MEMBERS,'id','APP-'+t.target,{name:RX+nm+(sel?'（賣家帳號）':''),phone:t.target,lv:'一般',role:sel?'賣家':'買家',st:'正常',reg:fmt2(t.ts).slice(0,5),orders:0,amt:0,pass:'—',ret:'—'});K.mem.add('APP-'+t.target);});
+  if(O.length){const b=O[0].buyer;aUp(MEMBERS,'id','M-APP',{name:RX+b,phone:'0912-***-678',lv:'一般',role:'買家',st:'正常',reg:fmt2(O[O.length-1].ts).slice(0,5),orders:O.length,amt:O.filter(o=>!['unpaid','cancel'].includes(o.st)).reduce((a,o)=>a+o.total,0),pass:'—',ret:'0%'});K.mem.add('M-APP');}
+  aDrop(MEMBERS,'id',K.mem);
+  /* 數據看板：App 實際成交即時計入（閉環測試模式另計） */
+  if(!(LP&&LP.cur>=0)){const pd=O.filter(o=>!['unpaid','cancel'].includes(o.st));V.live=V.live||{};
+    if(L.some(l=>l.st==='上架中'||l.st==='已售出'))V.live.visit=true;
+    if(pd.length){V.live.gmv=pd.reduce((a,o)=>a+o.price,0);const b=String(pd[0].it.b||'');V.live.brand=b.charAt(0)+b.slice(1).toLowerCase();}else delete V.live.gmv;}
+  /* 操作紀錄：App 端的每一步也寫進來 */
+  (d.trail||[]).slice().reverse().forEach(t=>{const k=t.ts+'|'+t.act+'|'+t.target;if(R_AUD.has(k))return;R_AUD.add(k);if(String(t.who).startsWith('平台'))return;
+    V.audit.unshift([fmt2(t.ts),String(t.who)+'（App）',/^OD/.test(t.target)?'訂單系統':'賣家管理',t.act,t.target,t.detail||'—','📱 App 即時']);});
+ }catch(e){console.error('realSync',e);}finally{R_BUSY=false;}}
+{const _rc=renderContent;renderContent=function(){realSync();return _rc.apply(this,arguments);};}
+/* 倉儲：App 件按「入庫上架位」／「出庫轉寄」→ 同步 App */
+if(GP.wh){const A=GP.wh.acts;
+  if(A['入庫上架位']){const f=A['入庫上架位'].fx;A['入庫上架位'].fx=r=>{if(r._r&&r._lid){const l=DB().listings.find(x=>x.id===r._lid);if(l&&!(l.tm&&l.tm.recv))setTimeout(()=>appDo('l',r._lid,'收件'),0);return;}return f&&f(r);};}
+  if(A['出庫轉寄']){const f=A['出庫轉寄'].fx;A['出庫轉寄'].fx=r=>{if(r._r&&r._oid){const o=DB().orders.find(x=>x.id===r._oid);if(o&&o.st==='toship')setTimeout(()=>appDo('o',o.id,'平台出貨'),0);return;}return f&&f(r);};}}
+/* 客服工作台：App 商品詢問 → 右欄顯示商品、庫存、倉位、鑑定、議價（即時讀共用資料庫） */
+function deskProd(pi){const d=DB(),l=pi.lid?d.listings.find(x=>x.id===pi.lid):null,O=(d.orders||[]).filter(o=>o.it&&(pi.lid?o.it.lid===pi.lid:o.it.pi===pi.id)&&o.st!=='cancel').sort((a,b)=>b.ts-a.ts),o=O[0];
+  const sold=(l&&l.st==='已售出')||(o&&o.st!=='unpaid'),lock=o&&o.st==='unpaid';
+  const of=(d.offers||[]).filter(x=>pi.lid?x.it&&x.it.lid===pi.lid:x.pi===pi.id).sort((a,b)=>b.ts-a.ts)[0];
+  const bid=!of?'無':of.st==='待回覆'?`買家出價中 ${money(of.price)}`:of.st==='賣家還價'?`賣家已還價 ${money(of.counter||of.price)}`:of.st==='已成交'||of.st==='已接受'?`成立 ${money(of.price)}`:of.st==='已婉拒'?'賣家拒絕':of.st;
+  const recv=l&&l.tm&&l.tm.recv;
+  return {stock:sold?'已售出':lock?'鎖單中':'現貨 1 件',ok:!sold&&!lock,loc:l?(l.mode==='auth'?(recv?'台中鑑定中心 '+rLoc(l.id):'尚未入庫'):'賣家自存'):'平台倉',auth:l?(l.cert?'鑑定通過（'+l.cert+'）':l.mode==='auth'?'鑑定中':'不需鑑定'):(pi.authed?'鑑定通過（'+pi.cert+'）':'不需鑑定'),bid,sku:pi.lid||'#'+pi.id};}
+{const _cd=P.csdesk;P.csdesk=(...x)=>{let h=_cd(...x);const sel=V.deskSel||'';const A=appConvs();const ap=sel.startsWith('app:')?A.find(c=>'app:'+c.id===sel):(!sel&&A.length?A[0]:null);
+  if(ap&&!ap.order&&ap.pinfo){const pi=ap.pinfo,s=deskProd(pi);
+    const panel=`<div style="display:flex;gap:10px;padding:12px 16px">${thumb(ktype(pi.k),pi.c||'#26272B',52)}<div style="font-size:12.5px"><b>${esc(pi.b)} ${esc(rShort(pi.t,24))}</b><div class="amt" style="color:var(--brand)">${money(pi.p)}</div><span class="pill ${s.ok?'p-g':'p-n'}">${s.stock}</span></div></div>
+     <dl class="kv" style="padding:0 16px 14px"><dt>商品編號</dt><dd class="mono">${s.sku}</dd><dt>倉位</dt><dd>${s.loc}</dd><dt>鑑定狀態</dt><dd>${s.auth}</dd><dt>議價</dt><dd data-bid>議價狀態：${s.bid}</dd></dl>`;
+    h=h.replace('<div class="empty" style="padding:20px">客人沒有附訂單</div>',panel).replace(/訂單：未附訂單/,'詢問商品：'+esc(s.sku));}
+  return h;};}
+
+/* 鑑定品檢：App 送鑑件通過後顯示證書號 */
+{const _os=ordSync;ordSync=function(){_os();try{const d=DB();ORDERS.forEach(o=>{if(o._app&&o._app.k==='l'){const l=d.listings.find(x=>x.id===o._app.id);if(l){if(l.cert){o.cond=(l.cond||'')+'・證書 '+l.cert;o.bTip='📱 App 送鑑・證書 '+l.cert;}const od=(d.orders||[]).find(x=>x.it&&x.it.lid===l.id&&['shipping','done'].includes(x.st));if(od&&od.trk)o.lout=od.trk;}}});}catch(e){}};}
+/* 閉環測試（模擬）補強：前置寫入名品小舖賣家認證；鑑定通過顯示證書號（等主程式載入完再掛） */
+setTimeout(()=>{try{
+{const _wa=W.auth;W.auth=(st,o={})=>{_wa(st,o);if(st==='鑑定通過待出貨'){const e=F(),x=ORDERS.find(r=>r.no===e.au&&r._t);if(x){x.bTip='證書 '+e.cert;x.cond='近全新（A 級）・證書 '+e.cert;}}};}
+{const _bs=buildSteps;buildSteps=function(){const S=_bs();if(S[0]&&S[0].who==='前置')S[0].run=()=>{gpUp('seller',{id:'SV-0011',tab:'已通過',t:'11/20 10:00',name:'🧪 名品小舖',ph:'04-****-6688',hist:'🧪 閉環測試',type:'公司',bank:'812 台新',tail:'1234',ok:true});LP.tabs.seller='已通過';};return S;};}
+if(typeof LP!=='undefined'&&LP.steps){LP.steps=null;}
+}catch(e){console.error('adm21 loop',e);}},0);
+
 /* ---------- 引擎 ---------- */
 Object.values(GP).forEach(c=>{c.base=Object.fromEntries(c.tabs);});
 function genPage(key){
