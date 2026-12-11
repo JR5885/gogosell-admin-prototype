@@ -3667,6 +3667,10 @@ function realSync(){if(R_BUSY)return;let d;try{d=DB();}catch(e){return;}if(!d||!
     if(l.mode==='auth'&&l.trk){const recv=l.tm&&l.tm.recv,out=o&&['shipping','done'].includes(o.st);
       const tab=l.st==='鑑定未通過'?'待出庫':out?'__done':recv?'在庫':'待入庫';
       rUp('wh',{id:'IN-'+l.id,lg:l.trk,k:ktype(l.k),c:'#26272B',item:RX+l.b+' '+rShort(l.t),sku:l.id,loc:recv?rLoc(l.id):'—',t:recv?'在庫・'+fmt2(recv):'賣家 '+fmt2(l.tm&&l.tm.ship||l.ts)+' 寄出',_lid:l.id,_oid:o&&o.id},tab);K.wh.add('IN-'+l.id);}});
+  /* 先鑑後寄（放心買）：買家付款 → 賣家寄到鑑定中心 → 倉儲待入庫 */
+  O.filter(o=>o.mode==='assure'&&(o.trk1||o.st==='inspect')).forEach(o=>{const it=o.it||{},recv=o.recv||(o.tm&&o.tm.recv);
+    const tab=o.st==='authfail'?'待出庫':o.st==='inspect'?(recv?'在庫':'待入庫'):'__done';
+    rUp('wh',{id:'IN-'+o.id,lg:o.trk1||'—',k:ktype(it.k),c:it.c||'#26272B',item:RX+it.b+' '+rShort(it.t)+'<span class="sub2">先鑑後寄・訂單 '+o.id+'</span>',sku:it.lid||o.id,loc:recv?rLoc(o.id):'—',t:recv?'在庫・'+fmt2(o.tm.recv):'賣家 '+fmt2(o.tm&&o.tm.ship||o.ts)+' 寄出',_aoid:o.id},tab);K.wh.add('IN-'+o.id);});
   O.forEach(o=>{const it=o.it||{},fee=Math.round(o.price*0.1),af=authFee(o),net=o.price-fee-af;
     const tab={unpaid:'待付款',toship:'待發貨',inspect:'鑑定中',shipping:'轉寄買家',done:'已完成／已取消',cancel:'已完成／已取消',authfail:'已完成／已取消'}[o.st]||'待付款';
     const sla={unpaid:'待付款・剩 '+Math.max(0,Math.floor((o.ts+864e5-Date.now())/36e5))+' 小時（逾時自動取消）',toship:o.mode==='authed'?'平台 24 小時內出貨':'賣家 48 小時內寄出',inspect:'鑑定中心鑑定中',shipping:(o.mode==='authed'?'平台已出貨・':'賣家已寄出・')+(o.trk||''),done:o.payout&&o.payout.st==='已撥款'?'已完成・已撥款':'買家確認收貨・已完成',cancel:o.cwhy||'已取消',authfail:'鑑定不通過・已退款'}[o.st]||'';
@@ -3701,7 +3705,7 @@ function realSync(){if(R_BUSY)return;let d;try{d=DB();}catch(e){return;}if(!d||!
 {const _rc=renderContent;renderContent=function(){realSync();return _rc.apply(this,arguments);};}
 /* 倉儲：App 件按「入庫上架位」／「出庫轉寄」→ 同步 App */
 if(GP.wh){const A=GP.wh.acts;
-  if(A['入庫上架位']){const f=A['入庫上架位'].fx;A['入庫上架位'].fx=r=>{if(r._r&&r._lid){const l=DB().listings.find(x=>x.id===r._lid);if(l&&!(l.tm&&l.tm.recv))setTimeout(()=>appDo('l',r._lid,'收件'),0);return;}return f&&f(r);};}
+  if(A['入庫上架位']){const f=A['入庫上架位'].fx;A['入庫上架位'].fx=r=>{if(r._r&&r._aoid){const o=DB().orders.find(x=>x.id===r._aoid);if(o&&o.st==='inspect'&&!o.recv)setTimeout(()=>appDo('o',o.id,'平台收件'),0);return;}if(r._r&&r._lid){const l=DB().listings.find(x=>x.id===r._lid);if(l&&!(l.tm&&l.tm.recv))setTimeout(()=>appDo('l',r._lid,'收件'),0);return;}return f&&f(r);};}
   if(A['出庫轉寄']){const f=A['出庫轉寄'].fx;A['出庫轉寄'].fx=r=>{if(r._r&&r._oid){const o=DB().orders.find(x=>x.id===r._oid);if(o&&o.st==='toship')setTimeout(()=>appDo('o',o.id,'平台出貨'),0);return;}return f&&f(r);};}}
 /* 客服工作台：App 商品詢問 → 右欄顯示商品、庫存、倉位、鑑定、議價（即時讀共用資料庫） */
 function deskProd(pi){const d=DB(),l=pi.lid?d.listings.find(x=>x.id===pi.lid):null,O=(d.orders||[]).filter(o=>o.it&&(pi.lid?o.it.lid===pi.lid:o.it.pi===pi.id)&&o.st!=='cancel').sort((a,b)=>b.ts-a.ts),o=O[0];
@@ -3725,6 +3729,55 @@ setTimeout(()=>{try{
 {const _bs=buildSteps;buildSteps=function(){const S=_bs();if(S[0]&&S[0].who==='前置')S[0].run=()=>{gpUp('seller',{id:'SV-0011',tab:'已通過',t:'11/20 10:00',name:'🧪 名品小舖',ph:'04-****-6688',hist:'🧪 閉環測試',type:'公司',bank:'812 台新',tail:'1234',ok:true});LP.tabs.seller='已通過';};return S;};}
 if(typeof LP!=='undefined'&&LP.steps){LP.steps=null;}
 }catch(e){console.error('adm21 loop',e);}},0);
+
+/* ===== adm22：頂部全站搜尋（訂單號／商品名稱／SKU／會員）→ 直接跳到該頁並標亮 ===== */
+const QS_PL={prod:'官方商城 › 商品管理',orders:'訂單系統 › 鑑定品檢',fin:'財務 › 價金託管與清分',mem:'會員資料 › 所有用戶資料'};
+const qsStrip=v=>String(v==null?'':v).replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+const qsNorm=v=>qsStrip(v).toLowerCase().replace(/[\s・｜|,，]/g,'');
+function qsIndex(){try{realSync();}catch(e){}const R=[];
+  const add=(o)=>{o.hay=qsNorm([o.id,o.title,o.sub,o.extra].join(' '));R.push(o);};
+  (typeof PRODUCTS!=='undefined'?PRODUCTS:[]).forEach(p=>add({id:p.sku,title:qsStrip(p.name),sub:`${p.brand||''}・${money(p.price)}・${p.erp||''}`,page:'prod',tab:'list',pl:QS_PL.prod,k:p.k,c:p.c,kind:'商品'}));
+  (typeof ORDERS!=='undefined'?ORDERS:[]).forEach(o=>add({id:o.no,title:qsStrip((o.brand||'')+' '+(o.name||'')),sub:`${o.sku||''}・${o.st||''}`,extra:[o.ord,o.sku,o.lin,o.lout,o.buyer,o.seller].join(' '),page:'orders',pre:"V.ordTab='全部'",pl:QS_PL.orders,k:o.k,c:o.c,kind:'鑑定單'}));
+  (typeof SETTLES!=='undefined'?SETTLES:[]).forEach(s=>add({id:s.no,title:'清分 '+(s.ord||''),sub:`${s.seller||''}・淨額 ${money(s.net)}・${s.pay||''}`,extra:s.ord,page:'fin',pre:`V.finTab=${JSON.stringify(s.pay||'待對帳')}`,pl:QS_PL.fin,kind:'撥款'}));
+  (typeof MEMBERS!=='undefined'?MEMBERS:[]).forEach(m=>add({id:m.id,title:qsStrip(m.name),sub:`${m.role||''}・${m.phone||''}・${m.st||''}`,page:'mem',tab:'members',pl:QS_PL.mem,kind:'會員'}));
+  Object.entries(GP).forEach(([key,c])=>{if(!c||!Array.isArray(c.rows)||!c.rows.length)return;
+    c.rows.forEach(r=>{if(!r||!r.id)return;const name=r.item||r.name||r.title||r.prod||r.type||'';
+      add({id:r.id,title:qsStrip(name)||r.id,sub:[r.tab==='__done'?'已處理':r.tab,r.buyer&&'買 '+r.buyer,r.seller&&'賣 '+r.seller,r.amt!=null&&typeof r.amt==='number'?money(r.amt):''].filter(Boolean).join('・'),
+        extra:[r.sku,r.ord,r.lg,r.lid,r.t,r._lid,r._oid,r._aoid].filter(Boolean).join(' '),page:key,tab:r.tab==='__done'?null:r.tab,pl:qsStrip(c.title||key),k:r.k,c:r.c,kind:'紀錄'});});});
+  try{const d=DB();(d.orders||[]).filter(o=>o.src==='app').forEach(o=>{if(R.some(x=>x.id===o.id))return;add({id:o.id,title:qsStrip((o.it&&o.it.b||'')+' '+(o.it&&o.it.t||'')),sub:'App 訂單・'+o.st,extra:o.it&&o.it.lid,page:'apporder',pl:'App 連動 › App 即時訂單',kind:'訂單'});});}catch(e){}
+  return R;}
+function qsFind(q){const t=String(q||'').toLowerCase().split(/\s+/).map(qsNorm).filter(Boolean);if(!t.length)return [];
+  const R=qsIndex().filter(x=>t.every(k=>x.hay.includes(k)));const qn=qsNorm(q);
+  const rk=x=>({商品:0,訂單:1,鑑定單:2,撥款:4,會員:3}[x.kind]??(x.page==='trade'||x.page==='apporder'?1:5));R.sort((a,b)=>(qsNorm(b.id)===qn)-(qsNorm(a.id)===qn)||rk(a)-rk(b)||(qsNorm(b.id).startsWith(qn))-(qsNorm(a.id).startsWith(qn)));
+  const seen=new Set();return R.filter(x=>{const k=x.page+'|'+x.id;if(seen.has(k))return false;seen.add(k);return true;}).slice(0,30);}
+let QS_R=[],QS_I=0;
+function qsDraw(){let box=$('#qsBox');const inp=$('#qs');if(!box){box=document.createElement('div');box.id='qsBox';document.body.appendChild(box);}
+  const v=inp.value.trim();if(!v){box.style.display='none';return;}
+  const r=inp.getBoundingClientRect();box.style.cssText=`display:block;position:fixed;left:${r.left-14}px;top:${r.bottom+8}px;width:${Math.max(460,r.width+80)}px`;
+  box.innerHTML=QS_R.length?`<div class="qsh">找到 ${QS_R.length} 筆${QS_R.length>=30?'（只列前 30 筆）':''}・Enter 開第一筆・↑↓ 選擇</div>`+QS_R.map((x,i)=>`<div class="qsi${i===QS_I?' on':''}" data-qsi="${i}">${x.k?thumb(ktype(x.k),x.c||'#26272B',30):`<span class="qsk">${x.kind.slice(0,1)}</span>`}<div style="flex:1;min-width:0"><div class="qst"><b class="mono">${esc(x.id)}</b> ${esc(x.title).slice(0,40)}</div><div class="qss">${esc(x.pl)}${x.sub?'・'+esc(x.sub).slice(0,60):''}</div></div><span class="qsg">前往 ›</span></div>`).join('')
+   :`<div class="qsh">找不到「${esc(v)}」・可輸入訂單號（OD…）、SKU（JK-…）、鑑定單（AU-…）、物流單號、商品名稱、會員</div>`;}
+function qsGo(i){const x=QS_R[i];if(!x)return;$('#qsBox').style.display='none';
+  try{if(x.pre)eval(x.pre);if(x.tab&&GP[x.page])V.gTab[x.page]=x.tab;goPage(x.page,(!GP[x.page]&&x.tab)?x.tab:undefined);}catch(e){console.error(e);}
+  setTimeout(()=>{const want=x.id;const el=[...document.querySelectorAll('#content tr,#content .cv,#content .card')].filter(e=>!e.querySelector('tr')&&e.innerText.includes(want))[0];
+    if(el){el.scrollIntoView({block:'center',behavior:'smooth'});el.classList.add('qhit');setTimeout(()=>el.classList.remove('qhit'),2600);}
+    else toast(`已開「${x.pl}」，請在清單找 ${x.id}`);},120);}
+{const st=document.createElement('style');st.textContent=`.qs{width:320px!important;transition:width .15s}.qs:focus-within{width:420px!important;box-shadow:0 0 0 2px var(--brand-soft,#DBEAFE)}
+#qsBox{z-index:9999;background:#fff;border:1px solid var(--line,#E5E7EB);border-radius:12px;box-shadow:0 12px 32px #0002;max-height:70vh;overflow:auto;padding:6px}
+#qsBox .qsh{font-size:11.5px;color:var(--text-3,#6B7280);padding:6px 10px}
+#qsBox .qsi{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer}#qsBox .qsi.on,#qsBox .qsi:hover{background:var(--muted,#F3F4F6)}
+#qsBox .qst{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#qsBox .qss{font-size:11.5px;color:var(--text-3,#6B7280);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#qsBox .qsk{width:30px;height:30px;border-radius:8px;background:var(--brand-soft,#EEF2FF);color:var(--brand,#2B4C9B);display:grid;place-items:center;font-size:12px;font-weight:700;flex:none}
+#qsBox .qsg{font-size:12px;color:var(--brand,#2B4C9B);flex:none}
+@keyframes qflash{0%,60%{background:#FEF3C7}100%{background:transparent}}.qhit,.qhit td{animation:qflash 2.6s ease-out}`;document.head.appendChild(st);}
+setTimeout(()=>{const inp=$('#qs');if(!inp)return;inp.placeholder='搜尋訂單號、商品名稱、SKU…（按 / 快速搜尋）';
+  inp.addEventListener('input',()=>{QS_R=qsFind(inp.value);QS_I=0;qsDraw();});
+  inp.addEventListener('focus',()=>{if(inp.value.trim()){QS_R=qsFind(inp.value);qsDraw();}});
+  inp.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){QS_I=Math.min(QS_I+1,QS_R.length-1);qsDraw();e.preventDefault();}
+    else if(e.key==='ArrowUp'){QS_I=Math.max(QS_I-1,0);qsDraw();e.preventDefault();}
+    else if(e.key==='Enter'){e.stopImmediatePropagation();e.preventDefault();qsGo(QS_I);}
+    else if(e.key==='Escape'){$('#qsBox')&&($('#qsBox').style.display='none');inp.blur();}},true);
+  document.addEventListener('mousedown',e=>{const it=e.target.closest('[data-qsi]');if(it){e.preventDefault();qsGo(+it.dataset.qsi);return;}if(!e.target.closest('#qsBox,.qs')&&$('#qsBox'))$('#qsBox').style.display='none';});
+  document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();inp.focus();}});},0);
 
 /* ---------- 引擎 ---------- */
 Object.values(GP).forEach(c=>{c.base=Object.fromEntries(c.tabs);});
